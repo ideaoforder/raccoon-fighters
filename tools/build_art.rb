@@ -205,12 +205,12 @@ end
 FUR = "#8b857f"
 SKIN = "#574d52"
 
-# --- Your paws ----------------------------------------------------------------
-# What you see on screen. They point forward (-Z) and lie flat; scripts/paws.gd
+# --- Raccoon hands ----------------------------------------------------------------
+# What you see when you play as the raccoon. They point forward (-Z) and lie flat; scripts/hands.gd
 # poses them. Bone names matter: <side>Paw > <side>Hand > <side>Finger0..3 > <side>Tip0..3,
 # plus <side>Thumb. Keep those and you can redraw the rest however you like.
 
-model "raccoon_paws", "paws/raccoon", "d" => "#67615d", "l" => "#aaa49c", "s" => "#7a6c72", "c" => "#e9dfc8" do
+model "raccoon_hands", "fighters/raccoon/hands", "d" => "#67615d", "l" => "#aaa49c", "s" => "#7a6c72", "c" => "#e9dfc8" do
   { "right" => -1, "left" => 1 }.each do |side, dir|
     # x: distance from the paw's middle toward the thumb side, w: cube width.
     mid = 16 * dir
@@ -247,10 +247,10 @@ model "raccoon_paws", "paws/raccoon", "d" => "#67615d", "l" => "#aaa49c", "s" =>
   end
 end
 
-# --- Rival fighters -----------------------------------------------------------
+# --- Raccoon body: what the other player sees ----------------------------------
 
 def raccoon(id, band:, fur: FUR, belly: "#cfc8bd")
-  model id, "fighters/#{id}", "d" => "#67615d", "l" => "#aaa49c", "m" => "#2c2528", "e" => "#ffe27a", "u" => band do
+  model id, "fighters/raccoon/body", "d" => "#67615d", "l" => "#aaa49c", "m" => "#2c2528", "e" => "#ffe27a", "u" => band do
     bone "body", [0, 5, 0] do
       cube [-4, 4, -3], [8, 9, 6], fur,
            decals: { south: fur_rows(8, 9, 5), east: fur_rows(6, 9, 6), west: fur_rows(6, 9, 7) }
@@ -287,9 +287,68 @@ def raccoon(id, band:, fur: FUR, belly: "#cfc8bd")
   end
 end
 
-raccoon "scamp", band: "#e0463a"
-raccoon "zippy", band: "#2fb4e8", fur: "#a3978a"
-raccoon "big_bandit", band: "#9a4fe0", fur: "#6d6a70"
+raccoon "raccoon_body", band: "#e0463a"
+
+# --- Practice dummy: a stand-in until we know who you really fight --------------
+
+BURLAP = "#c9a873"
+STITCH = "#8a6a42"
+MITTEN = "#3f7fd0"
+
+def weave(width, height)
+  Array.new(height) { |y| Array.new(width) { |x| (x + (y * 2)) % 5 == 0 ? "s" : "." }.join }
+end
+
+model "dummy_body", "fighters/dummy/body", "s" => "#b8965f", "t" => STITCH, "W" => "#f4efe6", "R" => "#d83a3a" do
+  bone "body", [0, 5, 0] do
+    target = ["..........", "...RRRR...", "..RWWWWR..", ".RWWRRWWR.", ".RWRRRRWR.", ".RWRRRRWR.", ".RWWRRWWR.",
+              "..RWWWWR..", "...RRRR...", ".........."]
+    cube [-5, 5, -3], [10, 10, 6], BURLAP, decals: { north: target, south: weave(10, 10), east: weave(6, 10), west: weave(6, 10) }
+    cube [-5.5, 4, -3.5], [11, 2, 7], STITCH # rope belt
+  end
+  bone "head", [0, 15, 0], parent: "body" do
+    cube [-4, 15, -4], [8, 8, 8], BURLAP,
+         decals: { north: ["........", "........", ".kt..tk.", ".tk..kt.", "........", ".t.t.t..", ".kkkkkk.", "..t.t.t."],
+                   south: weave(8, 8), east: weave(8, 8), west: weave(8, 8) }
+    cube [-1, 23, -1], [2, 2, 2], STITCH # tied-off top
+    cube [-2, 25, -2], [4, 1, 4], BURLAP
+  end
+  { "left" => 5, "right" => -8 }.each do |side, x|
+    bone "#{side}Arm", [x + 1.5, 14, 0], parent: "body" do
+      cube [x, 8, -1], [3, 7, 3], BURLAP, decals: { north: weave(3, 7), south: weave(3, 7) }
+      cube [x - 0.5, 4, -1.5], [4, 4, 4], MITTEN
+      cube [x - 0.5, 8, -1.5], [4, 1, 4], "#f4efe6"
+    end
+  end
+  { "left" => 1, "right" => -4 }.each do |side, x|
+    bone "#{side}Leg", [x + 1.5, 5, 0], parent: "body" do
+      cube [x, 0, -2], [3, 5, 4], BURLAP, decals: { north: weave(3, 5) }
+    end
+  end
+end
+
+model "dummy_hands", "fighters/dummy/hands", "s" => "#b8965f", "l" => "#5f9ae4" do
+  { "right" => -1, "left" => 1 }.each do |side, dir|
+    mid = 16 * dir
+    at = ->(x, w) { dir == 1 ? mid - x - w : mid + x }
+    bone "#{side}Paw", [mid, 0, 26] do
+      cube [at.(-5, 10), -4, 6], [10, 9, 40], BURLAP, decals: { up: weave(10, 40), east: weave(40, 9), west: weave(40, 9) }
+      cube [at.(-6, 12), -5, 3], [12, 11, 5], "#f4efe6", decals: { up: Array.new(5) { "l..l..l..l.." } }
+    end
+    bone "#{side}Hand", [mid, 0, 4], parent: "#{side}Paw" do
+      cube [at.(-5, 11), -3, -7], [11, 7, 11], MITTEN, decals: { up: Array.new(11) { |y| y.even? ? "..l..l..l.." : "" } }
+    end
+    bone "#{side}Finger1", [mid, 0, -7], parent: "#{side}Hand" do
+      cube [at.(-5, 11), -3, -13], [11, 6, 6], MITTEN, decals: { up: Array.new(6) { |y| y.odd? ? "..l..l..l.." : "" } }
+    end
+    bone "#{side}Tip1", [mid, 0, -13], parent: "#{side}Finger1" do
+      cube [at.(-4, 9), -3, -17], [9, 5, 4], MITTEN
+    end
+    bone "#{side}Thumb", [at.(6, 1), 0, 0], parent: "#{side}Hand" do
+      cube [at.(5, 4), -2, -7], [4, 5, 8], MITTEN
+    end
+  end
+end
 
 wanted = ARGV
 selected = MODELS.select { |m| wanted.empty? || wanted.any? { |w| m.id.include?(w) } }

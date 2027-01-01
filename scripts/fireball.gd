@@ -1,94 +1,88 @@
 class_name Fireball
 extends Node3D
-## A fireball. Yours hit rival raccoons; theirs hit you. Two that meet cancel out.
-
-const RADIUS := 0.2
+## A fireball. Match moves it with step() and asks what it hit.
 
 static var _materials := {}
 
+var owner_fighter: Fighter
+var target: Fighter
+var stats := {}
 var velocity := Vector3.ZERO
-var from_player := true
 var life := 3.0
+var done := false
 
 
-static func launch(parent: Node, from: Vector3, toward: Vector3, speed: float, is_player: bool) -> Fireball:
+static func launch(parent: Node, from: Fighter, move: Dictionary) -> Fireball:
 	var ball := Fireball.new()
-	ball.from_player = is_player
-	ball.velocity = (toward - from).normalized() * speed
+	ball.owner_fighter = from
+	ball.target = from.opponent
+	ball.stats = move
+	ball.position = from.position + from.ahead() * 0.9 + Vector3(0, 1.15, 0)
+	ball.velocity = from.ahead() * float(move["speed"])
 	parent.add_child(ball)
-	ball.global_position = from
 	return ball
 
 
 func _ready() -> void:
 	add_to_group("fireballs")
-	process_mode = Node.PROCESS_MODE_PAUSABLE
-	add_child(make_flame(RADIUS, from_player))
+	var colors: Array = owner_fighter.info["fire"]
+	add_child(make_flame(size(), colors))
 	var light := OmniLight3D.new()
-	light.light_color = Color(1.0, 0.55, 0.2) if from_player else Color(0.75, 0.4, 1.0)
+	light.light_color = Color(colors[1])
 	light.light_energy = 2.0
-	light.omni_range = 4.5
+	light.omni_range = 3.0 + 5.0 * size()
 	add_child(light)
-	# Wait a moment, so the embers don't cover your own paws.
+	# Wait a moment, so the embers don't cover your own hands.
 	create_tween().tween_callback(func() -> void: add_child(_trail())).set_delay(0.07)
 
 
-func _physics_process(delta: float) -> void:
+func size() -> float:
+	return stats["size"]
+
+
+func is_giant() -> bool:
+	return size() > 0.4
+
+
+## Fly for one frame. Returns true if it hit its target.
+func step(delta: float) -> bool:
 	life -= delta
-	if life <= 0.0:
-		queue_free()
-		return
-	var start := global_position
-	var end := start + velocity * delta
-
-	# Walls and the ground first, so nothing gets hit through a fence.
-	var query := PhysicsRayQueryParameters3D.create(start, end, 1)
-	var wall := get_world_3d().direct_space_state.intersect_ray(query)
-	if wall:
-		end = wall["position"]
-
-	for other: Fireball in get_tree().get_nodes_in_group("fireballs"):
-		if other.from_player != from_player and _near(start, end, other.global_position, RADIUS * 3.0):
-			other.pop()
-			_finish(end)
-			return
-	for target: Node3D in get_tree().get_nodes_in_group("rivals" if from_player else "player"):
-		var hit: Dictionary = target.call("hit_zone")
-		if _near(start, end, hit["at"], float(hit["radius"]) + RADIUS):
-			target.call("take_hit", velocity.normalized())
-			_finish(end)
-			return
-	if wall:
-		_finish(end)
-		return
-	global_position = end
+	# Curves a little, so walking sideways isn't enough: sidestep, jump or block.
+	var to := target.position - position
+	to.y = 0.0
+	if to.length() > 1.5:
+		velocity = velocity.normalized().slerp(to.normalized(), minf(1.0, 1.2 * delta)) * velocity.length()
+	# Settle to belly height, low enough to jump over.
+	position.y = move_toward(position.y, maxf(0.6, size()), 2.0 * delta)
+	var start := position
+	position += velocity * delta
+	if life <= 0.0 or Vector2(position.x, position.z).length() > 12.0:
+		pop()
+		return false
+	var feet := target.position
+	var near := Geometry3D.get_closest_point_to_segment(Vector3(feet.x, position.y, feet.z), start, position)
+	var gap := Vector2(near.x - feet.x, near.z - feet.z).length()
+	return gap < 0.4 + size() and feet.y < 0.25 + size()
 
 
 func pop() -> void:
-	_finish(global_position)
-
-
-func _finish(at: Vector3) -> void:
+	if done:
+		return
+	done = true
 	remove_from_group("fireballs")
-	burst(get_parent(), at, 14, Color(1.0, 0.6, 0.15) if from_player else Color(0.8, 0.45, 1.0))
+	burst(get_parent(), position, 30 if is_giant() else 14, Color(owner_fighter.info["fire"][2]), 7.0 if is_giant() else 4.0)
 	queue_free()
 
 
-func _near(a: Vector3, b: Vector3, point: Vector3, reach: float) -> bool:
-	return Geometry3D.get_closest_point_to_segment(point, a, b).distance_to(point) < reach
-
-
-## Blocky layered flame, used for fireballs and for the sparks in your paws.
-static func make_flame(radius: float, orange := true) -> Node3D:
+## Blocky layered flame, used for fireballs and for the sparks in your hands. Colors go from the middle out.
+static func make_flame(radius: float, colors: Array) -> Node3D:
 	var flame := Node3D.new()
-	var colors := [Color("fff3b0"), Color("ffb52e"), Color("ff5a1f")] if orange \
-			else [Color("fbe6ff"), Color("d77bff"), Color("7a3cff")]
 	for i in 3:
 		var mesh := MeshInstance3D.new()
 		var box := BoxMesh.new()
 		box.size = Vector3.ONE * radius * [0.95, 1.35, 1.75][i]
 		mesh.mesh = box
-		mesh.material_override = _glow(colors[i], [1.0, 0.6, 0.35][i])
+		mesh.material_override = _glow(Color(colors[i]), [1.0, 0.6, 0.35][i])
 		mesh.rotation = Vector3(0.6 * i, 0.7 * i, 0.3 * i)
 		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		flame.add_child(mesh)
@@ -114,7 +108,7 @@ static func burst(parent: Node, at: Vector3, count: int, color: Color, speed := 
 
 
 func _trail() -> CPUParticles3D:
-	var p := _particles(16, Color(1.0, 0.5, 0.12) if from_player else Color(0.7, 0.35, 1.0))
+	var p := _particles(16, Color(owner_fighter.info["fire"][1]))
 	p.lifetime = 0.35
 	p.local_coords = false
 	p.spread = 180.0

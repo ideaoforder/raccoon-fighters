@@ -1,105 +1,122 @@
 class_name Hud
 extends CanvasLayer
-## Hearts, round counter, crosshair, and the big messages in the middle.
+## Health bars, guard, fireball meter, round wins, the clock, and the big messages.
 
-const HEART := [".##.##.", "#######", "#######", ".#####.", "..###..", "...#..."]
-const PIXEL := 6.0
+const INK := Color("2a1a3c")
+const CREAM := Color("fff2d0")
+const BAR_HEIGHT := 30.0
 
-var hearts := Player.MAX_HEARTS
-var round_text := ""
-var show_crosshair := false
+var fight: Match  ## null hides the bars
+var names := ["", ""]
+var tip := ""
 
 var _canvas := Control.new()
-var _shade := ColorRect.new()
-var _title := Label.new()
-var _subtitle := Label.new()
-var _ouch := 0.0
+var _message := Label.new()
 var _message_for := 0.0
+var _ghost := [1.0, 1.0]  ## the pale bit of the bar that drains after a hit
+var _t := 0.0
 
 
 func _ready() -> void:
-	_shade.color = Color(0.09, 0.05, 0.18, 0.55)
-	_shade.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_shade)
+	layer = 2
 	_canvas.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_canvas.draw.connect(_draw_hud)
 	add_child(_canvas)
-	_style(_title, 84, 0.16, 0.34)
-	_style(_subtitle, 28, 0.35, 0.62)
+	_message.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_message.anchor_top = 0.14
+	_message.anchor_bottom = 0.4
+	_message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_message.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_message.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	style(_message, 96)
+	add_child(_message)
 
 
-func _style(label: Label, size: int, top: float, bottom: float) -> void:
-	label.anchor_right = 1.0
-	label.anchor_top = top
-	label.anchor_bottom = bottom
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER if label == _title else VERTICAL_ALIGNMENT_TOP
-	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	label.add_theme_font_size_override("font_size", size)
-	label.add_theme_color_override("font_color", Color("fff2d0"))
-	label.add_theme_color_override("font_outline_color", Color("2a1a3c"))
-	label.add_theme_constant_override("outline_size", int(size / 3.5))
-	add_child(label)
+static func style(label: Control, font_size: int) -> void:
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", CREAM)
+	label.add_theme_color_override("font_outline_color", INK)
+	label.add_theme_constant_override("outline_size", int(font_size / 3.5))
 
 
-## A message that stays until the next one (title screen, pause, game over).
-func screen(title: String, subtitle: String) -> void:
-	_shade.visible = true
-	_title.text = title
-	_subtitle.text = subtitle
-	_message_for = INF
-
-
-## A message that goes away by itself.
-func shout(title: String, seconds := 1.6) -> void:
-	clear()
-	_title.text = title
+func shout(text: String, seconds: float) -> void:
+	_message.text = text
 	_message_for = seconds
 
 
-func clear() -> void:
-	_shade.visible = false
-	_title.text = ""
-	_subtitle.text = ""
-	_message_for = 0.0
-
-
-func ouch(hearts_left: int) -> void:
-	hearts = hearts_left
-	_ouch = 1.0
-
-
 func _process(delta: float) -> void:
-	_ouch = maxf(0.0, _ouch - delta * 2.0)
-	if _message_for > 0.0 and _message_for != INF:
-		_message_for -= delta
-		if _message_for <= 0.0:
-			clear()
+	_t += delta
+	_message_for -= delta
+	if _message_for <= 0.0:
+		_message.text = ""
+	if fight:
+		for i in 2:
+			var now := fight.fighters[i].health / fight.fighters[i].health_max
+			_ghost[i] = maxf(now, move_toward(_ghost[i], now, delta * 0.35))
 	_canvas.queue_redraw()
 
 
 func _draw_hud() -> void:
-	var size := _canvas.size
-	if _ouch > 0.0:
-		_canvas.draw_rect(Rect2(Vector2.ZERO, size), Color(0.7, 0.3, 1.0, _ouch * 0.35))
-	if not show_crosshair:
+	if fight == null:
 		return
-	for i in Player.MAX_HEARTS:
-		_draw_heart(Vector2(28 + i * (8 * PIXEL), 26), Color("ff4d5e") if i < hearts else Color(0, 0, 0, 0.45))
+	var size := _canvas.size
+	if fight.views.size() == 2:
+		_canvas.draw_rect(Rect2(size.x / 2.0 - 2, 0, 4, size.y), INK)
+	var width := minf(size.x * 0.4, 560.0)
+	for i in 2:
+		_draw_side(i, size.x / 2.0, width)
+	# Clock
+	var text := str(ceili(fight.clock))
+	_canvas.draw_rect(Rect2(size.x / 2.0 - 44, 16, 88, 62), INK)
+	_text(text, Vector2(size.x / 2.0 - 44, 62), 88, HORIZONTAL_ALIGNMENT_CENTER, 44,
+		Color("ff6a5e") if fight.clock < 10.0 else CREAM)
+	if tip and fight.round_number == 1 and fight.clock > Match.ROUND_TIME - 10.0:
+		_text(tip, Vector2(0, size.y - 20), size.x, HORIZONTAL_ALIGNMENT_CENTER, 20, CREAM)
+
+
+## Bars grow out from the clock, so player 2's are a mirror image of player 1's.
+func _draw_side(i: int, middle: float, width: float) -> void:
+	var f := fight.fighters[i]
+	var now := f.health / f.health_max
+	_bar(i, middle, 20, width, BAR_HEIGHT, 1.0, INK, 4)
+	_bar(i, middle, 20, width, BAR_HEIGHT, _ghost[i], Color("ffe9c9"))
+	_bar(i, middle, 20, width, BAR_HEIGHT, now, Color("ff5a4e") if now < 0.3 else Color("7ed957"))
+	# Guard: runs out if you block too much.
+	_bar(i, middle, 56, width * 0.6, 8, 1.0, INK, 3)
+	_bar(i, middle, 56, width * 0.6, 8, f.guard / Fighter.GUARD_MAX,
+		Color("ff5a4e") if f.state == Fighter.State.DIZZY else Color("8fd3ff"))
+
+	var side := HORIZONTAL_ALIGNMENT_LEFT if i == 0 else HORIZONTAL_ALIGNMENT_RIGHT
+	var left := middle - 52 - width if i == 0 else middle + 52
+	_text(names[i], Vector2(left, 84), width, side, 22, CREAM)
+	for w in Match.WINS_NEEDED:
+		var x := middle + (-66 - w * 26 if i == 0 else 66 + w * 26)
+		_canvas.draw_rect(Rect2(x - 10, 72, 20, 20), INK)
+		_canvas.draw_rect(Rect2(x - 7, 75, 14, 14), Color("ffc93c") if fight.wins[i] > w else Color(1, 1, 1, 0.15))
+
+	# Fireball meter.
+	var full := f.meter >= Fighter.METER_MAX
+	var meter_width := width * 0.6
+	var x := middle - 52 - width if i == 0 else middle + 52 + width - meter_width
+	var y := 100.0
+	_canvas.draw_rect(Rect2(x - 4, y - 4, meter_width + 8, 22), INK)
+	var fill := meter_width * f.meter / Fighter.METER_MAX
+	var color := Color(f.info["fire"][1])
+	if full:
+		color = color.lerp(Color.WHITE, 0.5 + 0.5 * sin(_t * 10.0))
+	_canvas.draw_rect(Rect2(x if i == 0 else x + meter_width - fill, y, fill, 14), color)
+	if full:
+		_text("GIANT FIREBALL READY!", Vector2(left, y + 40), width, side, 20, CREAM)
+
+
+func _bar(i: int, middle: float, y: float, width: float, height: float, amount: float, color: Color, grow := 0.0) -> void:
+	var w := width * clampf(amount, 0.0, 1.0)
+	var x := middle - 52 - w if i == 0 else middle + 52
+	_canvas.draw_rect(Rect2(x, y, w, height).grow(grow), color)
+
+
+func _text(text: String, at: Vector2, width: float, side: HorizontalAlignment, size: int, color: Color) -> void:
 	var font := ThemeDB.fallback_font
-	var at := Vector2(28, 102)
-	_canvas.draw_string_outline(font, at, round_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, 8, Color("2a1a3c"))
-	_canvas.draw_string(font, at, round_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Color("fff2d0"))
-	var middle := size / 2.0
-	for d: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
-		_canvas.draw_line(middle + d * 6, middle + d * 17, Color(0.1, 0.05, 0.2, 0.6), 6.0)
-		_canvas.draw_line(middle + d * 7, middle + d * 16, Color(1, 1, 1, 0.9), 3.0)
-
-
-func _draw_heart(at: Vector2, color: Color) -> void:
-	for y in HEART.size():
-		for x in HEART[y].length():
-			if HEART[y][x] == "#":
-				_canvas.draw_rect(Rect2(at + Vector2(x, y) * PIXEL, Vector2.ONE * PIXEL), color)
+	_canvas.draw_string_outline(font, at, text, side, width, size, int(size / 3.0), INK)
+	_canvas.draw_string(font, at, text, side, width, size, color)

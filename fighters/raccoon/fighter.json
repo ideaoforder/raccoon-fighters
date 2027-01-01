@@ -1,0 +1,11 @@
+{
+  "name": "Raccoon",
+  "scale": 1.25, "eye_height": 1.5,
+  "health": 100, "speed": 4.4, "jump": 7.5,
+  "fire": ["#fff3b0", "#ffb52e", "#ff5a1f"],
+  "moves": {
+    "punch":    { "windup": 0.12, "active": 0.10, "recover": 0.18, "damage": 5,  "guard": 14, "push": 3.0, "stun": 0.25, "meter": 9, "range": 2.8 },
+    "fireball": { "windup": 0.32, "active": 0.12, "recover": 0.34, "damage": 9,  "guard": 18, "push": 5.0, "stun": 0.35, "meter": 12, "speed": 11, "size": 0.22 },
+    "giant":    { "windup": 0.60, "active": 0.15, "recover": 0.50, "damage": 28, "guard": 60, "push": 9.0, "stun": 0.70, "meter": 0, "speed": 9, "size": 0.55 }
+  }
+}

@@ -1,62 +1,85 @@
 # Raccoon Fighters
 
-A first-person game. You're a raccoon. You see your two paws, and you throw fireballs.
-Rival raccoons hop out of the trash cans and throw purple ones back. Nobody gets hurt: they
-flip over and vanish in a puff of stars, and you get singed.
+A first-person, one-on-one fighting game. You see your own two hands, and your opponent across the
+ring. Best of three rounds, against the computer or a friend on a split screen.
 
-Made with [Godot 4.7](https://godotengine.org/download).
+Made with [Godot 4.7](https://godotengine.org/download). Open Godot, click **Import**, pick this
+folder's `project.godot`, and press **F5**.
 
-## Running it
+## Controls
 
-Open Godot, click **Import**, pick this folder's `project.godot`, and press **F5** (or ▶).
-
-| | Keyboard + mouse | Controller | iPad |
+| | Keyboard, left side | Keyboard, right side | Controller |
 |---|---|---|---|
-| Move | WASD | Left stick | Left thumb |
-| Look | Mouse / arrow keys | Right stick | Drag on the right |
-| Throw (hold to keep going) | Click / F | Right trigger / X | Fire button (drag from it to aim) |
-| Jump | Space | A | Jump button |
-| Pause | Esc / P | Start | Pause button |
+| Circle, closer, back | WASD | Arrows | Left stick / d-pad |
+| Punch | F | J | X |
+| Fireball | G | K | B, Y or right trigger |
+| Block (hold) | Shift | L | Either bumper or left trigger |
+| Jump | Space | I | A |
+| Pause | Esc | Esc | Start |
 
-A rival raises its arms and glows purple just before it throws. Dodge, hide behind a crate, or
-hit its fireball with yours.
+On an iPad, touch the screen and buttons appear. With one player, all of these work at once. With two,
+each player presses a button to join, and any mix works.
 
-## Changing things without code
+## How to fight
 
-**Rounds** are in `rounds.json`: one list per round, naming who shows up.
+- **Punches** are quick but only land up close.
+- **Fireballs** take a moment to charge. Jump over them, sidestep, block, or hit them with your own.
+- **Sidestep:** hold block and push left or right. Nothing can hit you partway through.
+- **Blocking** stops most damage but uses up your guard (the thin blue bar). Run out and you're dizzy.
+- Landing hits, and taking them, fills your **meter**. When it's full, your next fireball is a **giant**.
 
-**Rivals** are folders in `fighters/`. `fighter.json` has the numbers:
+Against the computer, the level goes up by one each time you win (up to 6).
 
-| Field | What it does |
+## Changing fighters
+
+Each fighter is a folder in `fighters/`. There are two today: the raccoon, and a practice dummy standing
+in for whoever you really fight.
+
+```
+fighters/<id>/fighter.json   name, health, speed, fireball colors, and every move's numbers
+fighters/<id>/body/          what the other player sees
+fighters/<id>/hands/         what you see when you play as them
+```
+
+To add one, copy a folder and change it, then put its name in `FIGHTERS` at the top of
+`scripts/main.gd`. Player 1 is first.
+
+| Move setting | What it does |
 |---|---|
-| `health` | How many fireballs it takes |
-| `speed` | Meters per second |
-| `scale` | `2.0` is twice as big |
-| `throw_every` | Seconds between throws |
-| `fireball_speed` | How fast its fireballs fly (yours go 24) |
+| `windup` | Seconds of warning before it hits |
+| `active` | Seconds it can hit |
+| `recover` | Seconds you're stuck afterward |
+| `damage`, `push`, `stun` | How much it hurts, shoves, and stops them |
+| `guard` | How much guard it burns when blocked (out of 100) |
+| `meter` | How much meter you gain for landing it (out of 100) |
+| `range` | How far a punch reaches, in meters |
+| `speed`, `size` | For fireballs |
 
-To add one, copy a folder, rename it, and put its name in `rounds.json`.
+The models are Minecraft Bedrock models (`model.geo.json` + `texture.png`). Open them in
+[Blockbench](https://www.blockbench.net) as a **Bedrock Entity**. Keep the bone names, since the game moves them:
 
-**Looks:** the rivals and your paws (`paws/raccoon/`) are Minecraft Bedrock models: `model.geo.json` +
-`texture.png`. Open them in [Blockbench](https://www.blockbench.net) as a **Bedrock Entity**. Keep the
-bone names, since the game moves them (`leftArm`, `rightLeg`, `tail`, `rightFinger0`…).
+- Body: `head`, `leftArm`, `rightArm`, `leftLeg`, `rightLeg`, `tail`
+- Hands: `leftPaw` > `leftHand`, and the same for right. Fingers (`leftFinger0`…`3`, `leftTip0`…`3`,
+  `leftThumb`) are optional, so mittens, claws or tentacles all work.
 
 The starter models come from `ruby tools/build_art.rb` (no gems). Once you've edited one in
 Blockbench, delete it from that file so a rebuild doesn't overwrite it.
 
 ## The code
 
-- `main.gd`: title, rounds, pause, game over
-- `player.gd`: moving, looking, throwing. Speeds, hearts and aim help are constants at the top
-- `paws.gd`: how the paws sway and throw
-- `rival.gd`, `fireball.gd`, `yard.gd`, `hud.gd`, `touch_controls.gd`, `controls.gd`
+- `match.gd`: one match. Rounds, the clock, who hit whom
+- `fighter.gd`: one fighter's moves and rules. `fighter_body.gd` and `hands.gd` pose the two models
+- `pad.gd`: what a fighter is being told to do. `human_pad.gd` and `cpu_pad.gd` fill it in; a network
+  player would be a third kind
+- `view.gd`: the world through one fighter's eyes. Split screen is two of these
+- `main.gd`: title, joining, pausing. `hud.gd`, `touch_controls.gd`, `fireball.gd`, `arena.gd`
 - `bedrock_model.gd`: loads Blockbench models (same file as Mr. Mole)
 
 ## Testing and publishing
 
 ```sh
-godot --headless --fixed-fps 60 res://tests/playtest.tscn   # a robot plays two rounds, then loses
+godot --headless --fixed-fps 60 res://tests/playtest.tscn   # robots check the rules and play matches
 .arcade/build build/web                                     # web build
 ```
 
-`.github/workflows/pages.yml` runs the robot and publishes to GitHub Pages on each push to `main`.
+`.github/workflows/pages.yml` runs the robots and publishes to GitHub Pages on each push to `main`.

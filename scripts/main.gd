@@ -1,140 +1,241 @@
 class_name Main
 extends Node3D
-## Runs the game: title screen, rounds of rivals (rounds.json), pausing, game over.
+## Title screen, menus, joining, and pausing. Match does the fighting.
 
-enum State { TITLE, FIGHTING, BETWEEN, OVER }
+enum State { MENU, JOINING, FIGHTING }
 
-const HELP := "WASD to move  ·  mouse to look  ·  click to throw  ·  Space to jump\n" \
-		+ "Controller: sticks, right trigger, A"
+## Who plays. Player 1 is first. These are folders in fighters/.
+const FIGHTERS := ["raccoon", "dummy"]
+const MAX_LEVEL := 6
 
-var state := State.TITLE
-var round_number := 0
-var player: Player
+var state := State.MENU
+var fight: Match
 var hud := Hud.new()
-var yard := Yard.new()
+var touch := TouchControls.new()
+var level := 1  ## the computer gets a bit tougher each time you beat it
 
-var _rounds: Array = []
-var _max_at_once := 4
-var _waiting: Array = []  ## rivals still to come this round
-var _standing := 0  ## rivals in the yard, or on their way out of a can
-var _next_spawn := 0.0
-var _had_mouse := false
-var _over_for := 0.0
+var _menu := CanvasLayer.new()
+var _title := Label.new()
+var _subtitle := Label.new()
+var _buttons := VBoxContainer.new()
+var _pause_button := Button.new()
+var _sources: Array[String] = []  ## who has joined, in order
+var _ignore: Array[String] = []  ## still holding the button that got them here
+var _camera := Camera3D.new()
+var _t := 0.0
 
 
 func _ready() -> void:
-	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://rounds.json"))
-	_rounds = data["rounds"]
-	_max_at_once = int(data.get("max_at_once", 4))
-	add_child(yard)
-	player = Player.new()
-	player.position = Vector3(0, 0.1, 9)
-	add_child(player)
-	player.hurt.connect(_on_hurt)
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(Arena.new())
+	_camera.fov = 50
+	_camera.cull_mask = 1 | View.body_layer(0) | View.body_layer(1)
+	add_child(_camera)
 	add_child(hud)
-	var touch := TouchControls.new()
-	touch.player = player
 	add_child(touch)
-	hud.screen("RACCOON FIGHTERS", "Click, tap, or press A to start\n\n" + HELP)
-
-
-func _unhandled_input(event: InputEvent) -> void:
-	var go := event.is_action_pressed("fire") or event.is_action_pressed("jump") \
-			or (event is InputEventScreenTouch and event.is_pressed())
-	if get_tree().paused:
-		if go or event.is_action_pressed("menu"):
-			_grab_mouse(event)
-			get_tree().paused = false
-			hud.clear()
-	elif state == State.TITLE and go:
-		_grab_mouse(event)
-		_start_round(1)
-	elif state == State.OVER and go and _over_for > 1.0:
-		get_tree().reload_current_scene()
-	elif event.is_action_pressed("menu") and state in [State.FIGHTING, State.BETWEEN]:
-		_pause()
-	elif event is InputEventMouseButton and event.is_pressed():
-		_grab_mouse(event)
-
-
-## Only mouse clicks grab the pointer; touch and controllers don't need it.
-func _grab_mouse(event: InputEvent) -> void:
-	if event is InputEventMouseButton and Time.get_ticks_msec() - TouchControls.last_touch > 1000:
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-
-
-func _pause() -> void:
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	_had_mouse = false
-	get_tree().paused = true
-	hud.screen("PAUSED", "Click, tap, or press A to keep going\n\n" + HELP)
+	_build_menu()
+	show_title()
 
 
 func _process(delta: float) -> void:
-	# In a browser, Esc lets go of the mouse without telling the game. Pause when that happens.
-	var has_mouse := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
-	if _had_mouse and not has_mouse and not get_tree().paused and state != State.OVER:
-		_pause()
-	_had_mouse = has_mouse
-	if get_tree().paused:
+	_t += delta
+	if state != State.FIGHTING:
+		var a := _t * 0.12 + 1.2
+		_camera.look_at_from_position(Vector3(sin(a) * 6.6, 2.0, cos(a) * 6.6), Vector3(0, 1.7, 0))
+	if state == State.JOINING:
+		_look_for_players()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	var start: bool = event is InputEventJoypadButton and event.is_pressed() \
+			and (event as InputEventJoypadButton).button_index == JOY_BUTTON_START
+	if not (start or event.is_action_pressed("ui_cancel") and not event is InputEventJoypadButton):
 		return
-	if state == State.OVER:
-		_over_for += delta
-	if state == State.FIGHTING:
-		_next_spawn -= delta
-		if _next_spawn <= 0.0 and not _waiting.is_empty() and _standing < _max_at_once:
-			_next_spawn = 1.1
-			_spawn(_waiting.pop_front())
+	if state == State.JOINING:
+		show_title()
+	elif state == State.FIGHTING and fight.phase != Match.Phase.DONE:
+		if get_tree().paused:
+			resume()
+		else:
+			pause()
 
 
-func _start_round(number: int) -> void:
-	round_number = number
+# --- Screens --------------------------------------------------------------------
+
+func show_title() -> void:
+	# Two computer fighters spar behind the menu.
+	_new_fight([CpuPad.new(3), CpuPad.new(3)], 0)
+	state = State.MENU
+	hud.fight = null
+	_screen("RACCOON FIGHTERS", "", [["1 PLAYER", start_solo], ["2 PLAYERS", start_joining]])
+
+
+func start_solo() -> void:
+	_start([HumanPad.new("any"), CpuPad.new(level)], 1, ["RACCOON", "%s  (LEVEL %d)" % [_name_of(1), level]])
+
+
+func start_joining() -> void:
+	state = State.JOINING
+	_sources.clear()
+	_ignore = HumanPad.all_sources().filter(HumanPad.is_pressing)
+	TouchControls.wait_for_join(true)
+	_show_join()
+
+
+func pause() -> void:
+	get_tree().paused = true
+	touch.let_go()
+	_screen("PAUSED", "", [["KEEP FIGHTING", resume], ["QUIT", show_title]])
+
+
+func resume() -> void:
+	get_tree().paused = false
+	_menu.visible = false
+
+
+func _on_finished(winner: int) -> void:
+	if state != State.FIGHTING:
+		show_title()  # the demo ended; start another
+		return
+	touch.visible = false
+	var solo := fight.views.size() == 1
+	var title := "%s WINS!" % _name_of(winner)
+	var subtitle := ""
+	if solo:
+		title = "YOU WIN!" if winner == 0 else "SINGED!"
+		if winner == 0 and level < MAX_LEVEL:
+			level += 1
+			subtitle = "%s learned a few things. Now it's level %d." % [_name_of(1).capitalize(), level]
+	_screen(title, subtitle, [["REMATCH", start_solo if solo else _start_versus], ["MENU", show_title]])
+
+
+# --- Two players joining ----------------------------------------------------------
+
+func _look_for_players() -> void:
+	for source in HumanPad.all_sources():
+		if not HumanPad.is_pressing(source):
+			_ignore.erase(source)
+		elif source not in _ignore and source not in _sources:
+			_sources.append(source)
+			if _sources.size() == 2:
+				_start_versus()
+				return
+			_show_join()
+
+
+func _show_join() -> void:
+	var who := "PLAYER %d" % (_sources.size() + 1)
+	var lines := "%s: press any attack button\n\n" % who
+	lines += "Controller: any face button      Touch: tap the screen\n"
+	lines += "Keyboard, left side: F or G      Keyboard, right side: J or K"
+	_screen("YOU'RE THE %s" % _name_of(_sources.size()), lines, [])
+
+
+func _start_versus() -> void:
+	_start([HumanPad.new(_sources[0]), HumanPad.new(_sources[1])], 2, ["P1  %s" % _name_of(0), "P2  %s" % _name_of(1)])
+
+
+# --- Plumbing ---------------------------------------------------------------------
+
+func _start(pads: Array, view_count: int, names: Array) -> void:
+	_new_fight(pads, view_count)
 	state = State.FIGHTING
-	player.frozen = false
-	hud.show_crosshair = true
-	hud.round_text = "Round %d" % number
-	hud.shout("ROUND %d" % number)
-	# Past the last one in the file, repeat it with an extra scamp each time.
-	_waiting = (_rounds[mini(number, _rounds.size()) - 1] as Array).duplicate()
-	for i in number - _rounds.size():
-		_waiting.append("scamp")
-	_next_spawn = 1.0
+	hud.names = names
+	hud.fight = fight
+	hud.tip = "Block + left or right = sidestep.   Jump over fireballs.   Too much blocking makes you dizzy!"
+	_menu.visible = false
+	_pause_button.visible = true
+	touch.visible = true
+	_camera.current = false
 
 
-func _spawn(id: String) -> void:
-	_standing += 1
-	# Any can, as long as it isn't right next to you.
-	var cans := range(yard.can_tops.size()).filter(
-		func(i: int) -> bool: return yard.can_tops[i].distance_to(player.global_position) > 8.0)
-	var top := yard.open_can(cans.pick_random())
-	await get_tree().create_timer(0.4, false).timeout
-	var rival := Rival.create(id, player)
-	rival.position = top
-	var inward := -Vector3(top.x, 0, top.z).normalized()
-	rival.velocity = inward * 4.0 + Vector3(0, 6.5, 0)
-	rival.knocked_out.connect(_on_knocked_out)
-	add_child(rival)
-	Fireball.burst(self, top, 10, Color(0.6, 0.65, 0.6), 3.0)
+func _new_fight(pads: Array, view_count: int) -> void:
+	get_tree().paused = false
+	TouchControls.wait_for_join(false)
+	touch.let_go()
+	touch.visible = false
+	_pause_button.visible = false
+	hud.shout("", 0.0)
+	if fight:
+		fight.queue_free()
+	fight = Match.new()
+	fight.setup(FIGHTERS, pads, view_count)
+	if view_count > 0:
+		fight.announce.connect(hud.shout)
+		hud.shout("ROUND 1", 1.3)
+	else:
+		_camera.make_current()
+	fight.finished.connect(_on_finished, CONNECT_DEFERRED)
+	add_child(fight)
 
 
-func _on_knocked_out() -> void:
-	_standing -= 1
-	if _standing > 0 or not _waiting.is_empty() or state != State.FIGHTING:
-		return
-	state = State.BETWEEN
-	hud.shout("YOU WIN ROUND %d!" % round_number, 2.0)
-	player.hearts = mini(player.hearts + 1, Player.MAX_HEARTS)
-	hud.hearts = player.hearts
-	await get_tree().create_timer(2.5, false).timeout
-	_start_round(round_number + 1)
+func _name_of(index: int) -> String:
+	return str(fight.fighters[index].info["name"]).to_upper()
 
 
-func _on_hurt(hearts_left: int) -> void:
-	hud.ouch(hearts_left)
-	if hearts_left > 0:
-		return
-	state = State.OVER
-	player.frozen = true
-	_waiting.clear()
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	hud.screen("SINGED!", "You made it to round %d\n\nClick, tap, or press A to try again" % round_number)
+func _build_menu() -> void:
+	_menu.layer = 10
+	add_child(_menu)
+	var shade := ColorRect.new()
+	shade.color = Color(0.09, 0.05, 0.18, 0.5)
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_menu.add_child(shade)
+	var box := VBoxContainer.new()
+	box.set_anchors_preset(Control.PRESET_FULL_RECT)
+	box.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_theme_constant_override("separation", 26)
+	_menu.add_child(box)
+	for label: Label in [_title, _subtitle]:
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		box.add_child(label)
+	Hud.style(_title, 92)
+	Hud.style(_subtitle, 26)
+	_buttons.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_buttons.add_theme_constant_override("separation", 14)
+	box.add_child(_buttons)
+
+	var corner := CanvasLayer.new()
+	corner.layer = 6
+	add_child(corner)
+	_pause_button.text = "II"
+	_pause_button.focus_mode = Control.FOCUS_NONE
+	_pause_button.custom_minimum_size = Vector2(56, 48)
+	_pause_button.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	_pause_button.offset_left = -28
+	_pause_button.offset_right = 28
+	_pause_button.offset_top = 88
+	_pause_button.pressed.connect(pause)
+	_paint(_pause_button, 20)
+	corner.add_child(_pause_button)
+
+
+## choices: [[text, what to do], ...]. The first one is picked to begin with.
+func _screen(title: String, subtitle: String, choices: Array) -> void:
+	_menu.visible = true
+	_title.text = title
+	_subtitle.text = subtitle
+	_subtitle.visible = subtitle != ""
+	for old in _buttons.get_children():
+		_buttons.remove_child(old)
+		old.queue_free()
+	for choice: Array in choices:
+		var button := Button.new()
+		button.text = choice[0]
+		button.custom_minimum_size = Vector2(360, 72)
+		button.pressed.connect(choice[1], CONNECT_DEFERRED)
+		_paint(button, 32)
+		_buttons.add_child(button)
+	if not choices.is_empty():
+		(_buttons.get_child(0) as Button).grab_focus()
+
+
+func _paint(button: Button, font_size: int) -> void:
+	Hud.style(button, font_size)
+	for look: Array in [["normal", "4a3670"], ["hover", "6a4fa0"], ["pressed", "e0463a"], ["focus", "ffb52e"]]:
+		var box := StyleBoxFlat.new()
+		box.bg_color = Color(look[1])
+		if look[0] == "focus":
+			box.draw_center = false
+			box.border_color = Color(look[1])
+			box.set_border_width_all(5)
+		button.add_theme_stylebox_override(look[0], box)

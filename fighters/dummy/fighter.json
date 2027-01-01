@@ -1,0 +1,11 @@
+{
+  "name": "Practice Dummy",
+  "scale": 1.2, "eye_height": 1.55,
+  "health": 110, "speed": 3.8, "jump": 7.2,
+  "fire": ["#f2fbff", "#7cc8ff", "#2f6fe0"],
+  "moves": {
+    "punch":    { "windup": 0.17, "active": 0.10, "recover": 0.20, "damage": 7,  "guard": 18, "push": 4.0, "stun": 0.28, "meter": 10, "range": 2.8 },
+    "fireball": { "windup": 0.38, "active": 0.12, "recover": 0.36, "damage": 9,  "guard": 18, "push": 5.0, "stun": 0.35, "meter": 12, "speed": 10, "size": 0.24 },
+    "giant":    { "windup": 0.65, "active": 0.15, "recover": 0.50, "damage": 30, "guard": 60, "push": 9.0, "stun": 0.70, "meter": 0, "speed": 8, "size": 0.6 }
+  }
+}

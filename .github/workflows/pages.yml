@@ -50,7 +50,7 @@ jobs:
       - name: Import assets
         run: ~/godot/godot --headless --import
 
-      # A robot plays two rounds. A broken game never reaches the website.
+      # Robots check the rules and play whole matches. A broken game never reaches the website.
       - name: Robot playtest
         run: |
           timeout 300 ~/godot/godot --headless --fixed-fps 60 res://tests/playtest.tscn 2>&1 | tee playtest.log
