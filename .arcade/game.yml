@@ -1,0 +1,8 @@
+# Arcade menu metadata (see ideaoforder/arcade). Cover: .arcade/cover.png
+title: Raccoon Fighters
+tagline: Two paws. Lots of fireballs.
+players: 1
+online: false
+controls: [gamepad, keyboard, touch]
+color: "#e0463a"
+tags: [first-person, 3D]

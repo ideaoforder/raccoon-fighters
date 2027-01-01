@@ -1,0 +1,10 @@
+{
+  "rounds": [
+    ["scamp", "scamp"],
+    ["scamp", "zippy", "scamp"],
+    ["zippy", "zippy", "scamp", "scamp"],
+    ["big_bandit", "scamp", "zippy"],
+    ["big_bandit", "big_bandit", "zippy", "zippy", "scamp"]
+  ],
+  "max_at_once": 4
+}
